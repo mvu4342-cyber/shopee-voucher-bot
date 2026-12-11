@@ -84,12 +84,13 @@ def parse_voucher_messages(text: str, channel_name: str, msg_date=None):
     base_dt = msg_date if msg_date else datetime.now(timezone.utc)
     if base_dt.tzinfo is None:
         base_dt = base_dt.replace(tzinfo=timezone.utc)
-    expires_at = (base_dt + timedelta(hours=18)).isoformat()
+    expires_at = (base_dt + timedelta(hours=24)).isoformat()
 
     all_links = SHOPEE_LINK_RE.findall(text)
     default_link = all_links[0] if all_links else "https://shopee.vn/m/ma-giam-gia"
     all_codes = [m.group(1).upper() for m in CODE_RE.finditer(text)]
 
+    # Trường hợp 1: Tin nhắn giới thiệu 1 mã gõ tay cụ thể (VD: "Ký tự mã: CHICON1NGAY" + thông tin % ở dòng trên + link ở dòng dưới)
     if len(set(all_codes)) == 1:
         code = all_codes[0]
         disc = extract_discount_info(text)
@@ -98,6 +99,7 @@ def parse_voucher_messages(text: str, channel_name: str, msg_date=None):
         else:
             discount_type, discount_value, max_discount, min_spend = "fixed", 0, 0, 0
 
+        # Chọn dòng chứa thông tin giảm giá làm tiêu đề gọn đẹp
         title_line = ""
         for raw_line in text.splitlines():
             ln = raw_line.strip("✦•-*👉🔥🎯 ")
@@ -121,6 +123,7 @@ def parse_voucher_messages(text: str, channel_name: str, msg_date=None):
             "expires_at": expires_at,
         }]
 
+    # Trường hợp 2: Tin nhắn tổng hợp nhiều mã / mã lưu trên banner
     results = []
     seen_codes = set()
     current_link = default_link
@@ -230,7 +233,7 @@ async def main():
     supabase_url = os.environ["SUPABASE_URL"].strip()
     supabase_key = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
 
-    raw_channels = os.environ.get("TG_CHANNELS", "")
+    raw_channels = os.environ.get("TG_CHANNELS", "Tập Sự Săn Sale - Anh Đầu Xù")
     target_filters = [c.strip().lstrip("@") for c in raw_channels.split(",") if c.strip()]
 
     supabase: Client = create_client(supabase_url, supabase_key)
@@ -260,7 +263,8 @@ async def main():
     if not await client.is_user_authorized():
         raise RuntimeError("TG_SESSION_STRING không hợp lệ hoặc đã hết hạn.")
 
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=12)
+    # Tìm kênh khớp tên/username và quét sẵn 50 tin nhắn mới nhất trong 24 giờ qua
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     matched_names = []
     async for dialog in client.iter_dialogs():
         if not (dialog.is_channel or dialog.is_group):
@@ -268,7 +272,7 @@ async def main():
         if channel_matches(dialog.entity, target_filters):
             name = getattr(dialog.entity, "title", None) or getattr(dialog.entity, "username", "telegram")
             matched_names.append(name)
-            async for msg in client.iter_messages(dialog.entity, limit=15):
+            async for msg in client.iter_messages(dialog.entity, limit=50):
                 if not msg.message or not msg.date:
                     continue
                 msg_dt = msg.date if msg.date.tzinfo else msg.date.replace(tzinfo=timezone.utc)
